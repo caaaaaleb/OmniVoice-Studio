@@ -108,9 +108,7 @@ pub fn kill_orphan_on_port(port: u16) {
         Err(_) => return,
     };
     let stdout = String::from_utf8_lossy(&out.stdout);
-    // Match ":PORT " or ":PORT]" at end of address string to avoid false
-    // positives (e.g. :3900 matching port 39000).
-    let needle = format!(":{} ", port);
+    let port_suffix = format!(":{}", port);
     for line in stdout.lines() {
         if !line.to_uppercase().contains("LISTENING") {
             continue;
@@ -118,12 +116,8 @@ pub fn kill_orphan_on_port(port: u16) {
         // Local address is the second whitespace-delimited field.
         // Format: "  TCP    0.0.0.0:3900           0.0.0.0:0 ..."
         let local_addr = line.split_whitespace().nth(1).unwrap_or("");
-        if !local_addr.ends_with(&needle.trim_end()) {
-            // needle has trailing space trimmed; check suffix match
-            let port_suffix = format!(":{}", port);
-            if !local_addr.ends_with(&port_suffix) {
-                continue;
-            }
+        if !local_addr.ends_with(&port_suffix) {
+            continue;
         }
         let parts: Vec<&str> = line.split_whitespace().collect();
         if let Some(pid_str) = parts.last() {

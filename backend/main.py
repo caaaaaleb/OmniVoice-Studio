@@ -7,6 +7,25 @@ import sys
 # trigger httpx ConnectTimeout on restricted networks.
 os.environ["HF_HUB_OFFLINE"] = "1"
 
+# Triton is unavailable on Windows — disable torch.compile / dynamo / inductor
+# to prevent TritonMissing errors at inference time. Must be set before
+# torch is imported (lazy import in services/model_manager.py).
+# Mirrors the PyInstaller runtime hook at backend/hooks/pyi_rth_torch_compiler_disable.py
+if sys.platform == "win32":
+    os.environ.setdefault("TORCH_COMPILE_DISABLE", "1")
+    os.environ.setdefault("TORCHDYNAMO_DISABLE", "1")
+    os.environ.setdefault("TORCHINDUCTOR_DISABLE", "1")
+
+# Ensure .venv\Scripts (or .venv/bin) is on PATH so tools like yt-dlp
+# are discoverable even when the Tauri shell spawns us without a shell env.
+_project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if sys.platform == "win32":
+    _venv_bin = os.path.join(_project_root, ".venv", "Scripts")
+else:
+    _venv_bin = os.path.join(_project_root, ".venv", "bin")
+if os.path.isdir(_venv_bin) and _venv_bin not in os.environ.get("PATH", ""):
+    os.environ["PATH"] = _venv_bin + os.pathsep + os.environ.get("PATH", "")
+
 # Ensure `backend/` is on sys.path so bare imports like `from core.config`
 # work regardless of how uvicorn is invoked:
 #   - `uvicorn main:app`           (cwd = backend/)
@@ -65,6 +84,10 @@ if sys.platform != "darwin":  # macOS has no CUDA
 
 # Route HF/Torch caches to a single external directory when requested.
 _cache_dir = os.environ.get("OMNIVOICE_CACHE_DIR")
+if not _cache_dir:
+    _local_cache = os.path.join(_project_root, "models_cache")
+    if os.path.isdir(_local_cache):
+        _cache_dir = _local_cache
 if _cache_dir:
     os.makedirs(_cache_dir, exist_ok=True)
     os.environ["HF_HOME"] = _cache_dir
@@ -100,8 +123,17 @@ os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 os.environ.setdefault("TORCHAUDIO_USE_TORCHCODEC", "0")
 sys.modules.setdefault("torchcodec", None)
 
-import soundfile as sf
 import torch
+
+# Belt-and-braces: disable torch.compile/dynamo/inductor at the runtime
+# API level. Windows has no Triton, and inductor will always fail at
+# inference time. The env vars are set above before torch import, but
+# some codepaths (e.g. third-party model constructors) may ignore them.
+if sys.platform == "win32":
+    torch._dynamo.config.disable = True
+    torch._dynamo.config.suppress_errors = True
+
+import soundfile as sf
 import torchaudio
 import warnings
 import logging
